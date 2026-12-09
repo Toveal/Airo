@@ -543,6 +543,8 @@ LangString autostartHint ${LANG_ENGLISH} "Airo applies your per-monitor colors a
 LangString autostartHint ${LANG_RUSSIAN} "Airo применяет цвета для каждого монитора при входе в систему и работает в области уведомлений. Это можно изменить позже в настройках программы."
 LangString desktopShortcutCheckbox ${LANG_ENGLISH} "Create a desktop shortcut"
 LangString desktopShortcutCheckbox ${LANG_RUSSIAN} "Создать ярлык на рабочем столе"
+LangString exitAiroFirst ${LANG_ENGLISH} "Please exit Airo from its tray menu before continuing."
+LangString exitAiroFirst ${LANG_RUSSIAN} "Перед продолжением завершите Airo через меню в трее."
 
 Function .onInit
   ${GetOptions} $CMDLINE "/P" $PassiveMode
@@ -728,6 +730,19 @@ Section Install
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
 
+  ; Ask Airo to exit normally so its watcher stops and restores system colors.
+  StrCpy $R1 0
+  airo_install_wait:
+    FindWindow $R0 "AiroSessionMonitor" "Airo Session Monitor"
+    ${If} $R0 != 0
+      SendMessage $R0 0x8051 0 0 /TIMEOUT=1000
+      Sleep 100
+      IntOp $R1 $R1 + 1
+      ${If} $R1 < 50
+        Goto airo_install_wait
+      ${EndIf}
+      Abort "$(exitAiroFirst)"
+    ${EndIf}
   !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
   ; Copy main executable
@@ -876,6 +891,18 @@ Section Uninstall
     !insertmacro NSIS_HOOK_PREUNINSTALL
   !endif
 
+  StrCpy $R1 0
+  airo_uninstall_wait:
+    FindWindow $R0 "AiroSessionMonitor" "Airo Session Monitor"
+    ${If} $R0 != 0
+      SendMessage $R0 0x8051 0 0 /TIMEOUT=1000
+      Sleep 100
+      IntOp $R1 $R1 + 1
+      ${If} $R1 < 50
+        Goto airo_uninstall_wait
+      ${EndIf}
+      Abort "$(exitAiroFirst)"
+    ${EndIf}
   !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
   ; Delete the app directory and its content from disk

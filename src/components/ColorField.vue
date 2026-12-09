@@ -23,11 +23,17 @@
       <ColorSlider :model-value="modelValue.b" label="B" channel="b"
         @update:model-value="(v) => emitChannel('b', v)" />
     </div>
+    <button class="pick-button" :disabled="picking" :title="t('tools.pickHint')" @click="pickColor">
+      {{ picking ? t('tools.picking') : t('tools.pick') }}
+    </button>
+    <p v-if="pickerError" class="picker-error" role="alert">{{ pickerError }}</p>
   </div>
 </template>
 
 <script setup>
 import { computed, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { invoke } from '@tauri-apps/api/core';
 import ColorSlider from './ColorSlider.vue';
 import { fromHex, toCss, toHex } from '../lib/color.js';
 
@@ -38,6 +44,24 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['update:channel', 'update:color']);
+const { t } = useI18n();
+const picking = ref(false);
+const pickerError = ref('');
+
+async function pickColor() {
+  if (picking.value) return;
+  picking.value = true;
+  pickerError.value = '';
+  try {
+    const color = await invoke('pick_screen_color');
+    if (color) emit('update:color', color);
+  } catch (error) {
+    console.error('[airo] screen picker failed:', error);
+    pickerError.value = t('tools.pickError');
+  } finally {
+    picking.value = false;
+  }
+}
 
 const hex = computed(() => toHex(props.modelValue));
 const css = computed(() => toCss(props.modelValue));
@@ -159,4 +183,18 @@ const onPickerInput = (event) => {
   flex-direction: column;
   gap: 8px;
 }
+
+.pick-button {
+  align-self: flex-start;
+  padding: 5px 8px;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.pick-button:disabled { opacity: 0.5; cursor: wait; }
+.picker-error { font-size: 12px; color: #e05252; }
 </style>

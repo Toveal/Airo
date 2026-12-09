@@ -35,6 +35,7 @@ pub struct Overview {
     pub resolved_language: Locale,
     pub originals: ColorPair,
     pub applied: Option<ColorPair>,
+    pub paused: bool,
 }
 
 fn preferences_of(config: &AppConfig) -> Preferences {
@@ -48,6 +49,7 @@ fn preferences_of(config: &AppConfig) -> Preferences {
 /// Everything the UI needs at startup, in a single call.
 #[tauri::command]
 pub fn get_overview(state: Shared<'_>) -> Overview {
+    let paused = state.paused();
     let monitors = state.monitors().monitors.clone();
     let config = state.config();
 
@@ -58,6 +60,7 @@ pub fn get_overview(state: Shared<'_>) -> Overview {
         resolved_language: config.language.resolve(),
         originals: state.colors.originals(),
         applied: state.colors.applied(),
+        paused,
     }
 }
 
@@ -123,19 +126,37 @@ pub fn set_preferences(
     // Rust draws the tray menu, so without this it would stay in the old
     // language.
     tray::relocalize(&app, locale);
+    state.invalidate();
     locale
 }
 
 /// Sets a colour pair right away — for the "apply" button and live preview.
 #[tauri::command]
 pub fn apply_colors(state: Shared<'_>, colors: ColorPair) -> bool {
-    state.colors.apply(colors)
+    state.preview(colors)
 }
 
 /// Puts the original system colours back.
 #[tauri::command]
 pub fn restore_colors(state: Shared<'_>) -> bool {
     state.colors.restore()
+}
+
+#[tauri::command]
+pub fn set_paused(app: tauri::AppHandle, state: Shared<'_>, paused: bool) -> Result<(), String> {
+    state.set_paused(paused)?;
+    tray::refresh(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn prepare_update(state: Shared<'_>) -> Result<(), String> {
+    state.prepare_update()
+}
+
+#[tauri::command]
+pub fn cancel_update(state: Shared<'_>) {
+    state.cancel_update();
 }
 
 #[tauri::command]

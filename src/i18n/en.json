@@ -15,6 +15,33 @@
     "saving": "Saving…",
     "saved": "Saved"
   },
+  "pause": {
+    "pause": "Pause",
+    "resume": "Resume",
+    "notice": "Airo is paused. Your original system colors are restored.",
+    "hint": "Pause color switching until you resume or restart Airo"
+  },
+  "tools": {
+    "palettes": "Start with a palette",
+    "ocean": "Ocean",
+    "mint": "Mint",
+    "amber": "Amber",
+    "rose": "Rose",
+    "violet": "Violet",
+    "slate": "Slate",
+    "match": "Match fill to outline",
+    "wallpaper": "Suggest from wallpaper",
+    "analyzing": "Reading wallpaper…",
+    "localHint": "Wallpaper colors are analyzed locally, only when you ask.",
+    "suggestion": "Preview only. Use these colors to save them, then Apply now to try them on Windows.",
+    "use": "Use these colors",
+    "cancel": "Cancel",
+    "pick": "Pick from screen · Esc to cancel",
+    "picking": "Click a pixel on your screen…",
+    "pickHint": "Airo hides while you pick. Click a pixel, or press Esc / right-click to cancel. Times out after 30 seconds.",
+    "pickError": "Could not read that screen pixel. Try again.",
+    "wallpaperError": "Could not read this monitor’s wallpaper. Use a palette or pick a color from the screen instead."
+  },
   "actions": {
     "reset": "Reset",
     "systemColors": "System colors",

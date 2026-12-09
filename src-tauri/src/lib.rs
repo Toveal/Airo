@@ -1,6 +1,7 @@
 //! Airo — changes the Windows selection colours depending on which monitor the
 //! cursor is on.
 
+mod color_tools;
 mod commands;
 mod config;
 mod locale;
@@ -40,6 +41,12 @@ struct WatcherSlot(Mutex<Option<Watcher>>);
 /// undestroyed window.
 pub(crate) fn request_exit(app: &AppHandle) {
     EXITING.store(true, Ordering::SeqCst);
+    // Restore before closing windows: an installer must never have an interval
+    // where it can terminate us after our session window disappeared but before
+    // the original colors were put back.
+    if let Some(state) = app.try_state::<Arc<AppState>>() {
+        state.shutdown();
+    }
 
     let windows = app.webview_windows();
     if windows.is_empty() {
@@ -60,6 +67,9 @@ pub(crate) fn request_exit(app: &AppHandle) {
 
 pub fn run() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            tray::show_window(app);
+        }))
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -73,6 +83,11 @@ pub fn run() {
             commands::restore_colors,
             commands::get_autostart,
             commands::set_autostart,
+            commands::set_paused,
+            commands::prepare_update,
+            commands::cancel_update,
+            color_tools::pick_screen_color,
+            color_tools::wallpaper_color,
         ])
         .setup(setup)
         .on_window_event(|window, event| {

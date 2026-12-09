@@ -30,7 +30,8 @@
       </div>
 
       <div class="preview-panel">
-        <ColorPreview :outline="profile.highlight" :fill="profile.hotlight" />
+        <ColorTools :monitor-id="monitor.id" :outline="profile.highlight" :fill="profile.hotlight"
+          @choose="(colors) => $emit('update:pair', colors)" />
       </div>
     </div>
   </div>
@@ -39,7 +40,7 @@
 <script setup>
 import { useI18n } from 'vue-i18n';
 import ColorField from './ColorField.vue';
-import ColorPreview from './ColorPreview.vue';
+import ColorTools from './ColorTools.vue';
 
 const { t } = useI18n();
 
@@ -48,7 +49,7 @@ defineProps({
   profile: { type: Object, required: true },
 });
 
-defineEmits(['update:channel', 'update:color', 'update:enabled']);
+defineEmits(['update:channel', 'update:color', 'update:enabled', 'update:pair']);
 </script>
 
 <style scoped>

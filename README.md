@@ -7,7 +7,7 @@
 **Windows selection colors that follow your cursor between monitors.**
 Give every display its own highlight color — Airo switches it automatically as your cursor moves between screens.
 
-**v0.1.0 · Early release** — feedback and bug reports are welcome.
+**v0.2.0 · Early release** — feedback and bug reports are welcome.
 
 English · [Русский](README.ru.md)
 
@@ -38,6 +38,10 @@ Colors change **globally for your Windows session**, following the cursor or the
 ## Features
 
 - 🎨 **A color per monitor** — outline and fill, tuned independently for each display
+- 🧪 **Screen eyedropper** — pick a pixel anywhere; Esc or right-click cancels
+- 🖌️ **Six palettes & matching colors** — preview a pair before saving
+- 🖼️ **Match your wallpaper** — suggest colors locally for the selected monitor, on demand
+- ⏸️ **Pause & resume** — restore original colors from the window or tray menu
 - 🖱️ **Automatic switching** — follows the cursor across monitors in real time
 - 🌗 **Light & dark theme** — matches how you work
 - 🌐 **English & Русский** — window and tray menu both localized
@@ -62,7 +66,7 @@ Colors change **globally for your Windows session**, following the cursor or the
 
 ## Installation
 
-1. Download **`Airo_0.1.0_x64-setup.exe`** from the [latest release](https://github.com/Toveal/airo/releases/latest).
+1. Download the **`Airo_*_x64-setup.exe`** installer from the [latest release](https://github.com/Toveal/airo/releases/latest).
 2. Run it. The installer is **per-user** — it installs to `%LOCALAPPDATA%\Airo` with no administrator prompt.
 3. On first launch Windows SmartScreen may warn about an unknown publisher (the app isn't code-signed with a paid certificate). Click **More info → Run anyway**.
 
@@ -76,18 +80,21 @@ Requires **Windows 10/11 x64** and Microsoft Edge WebView2 Runtime. Setup can do
 
 Everything saves as you go. Open **Settings** to toggle autostart, start-minimized, change-on-click, and the interface language.
 
-To stop Airo and restore your original colors, choose **Quit** in the tray menu. Exit Airo before uninstalling it.
+Choose **Pause** in the window or tray menu to restore your original colors until you resume or restart Airo. You can edit profiles while paused. **Quit** stops Airo and restores the colors too. The installer requests a normal exit before upgrading or uninstalling; if it asks you to exit manually, use the tray menu.
+
+The eyedropper hides Airo while you click a screen pixel. Esc, right-click or a 30-second timeout cancels it. Palettes and wallpaper suggestions appear in the preview first: choose **Use these colors** to save the pair. Wallpaper analysis reads the selected monitor’s image locally and runs only when requested.
 
 ## Known limitations
 
 - The main effect is the drag-selection rectangle on the desktop and in Explorer. Explorer’s selected-file styling is unchanged; classic Windows applications may also use the system colors Airo changes.
 - Windows controls the fill opacity. The in-app preview is approximate.
 - After a crash or forced termination, colors can remain changed until you relaunch Airo and quit normally.
-- Avoid running multiple copies or combining Airo with another tool that changes the same system colors.
+- A second launch opens the existing window. Avoid combining Airo with another tool that changes the same system colors.
+- Wallpaper suggestions support static PNG, JPEG, BMP and WebP images and solid backgrounds. Video/live wallpaper sources are not supported. On a spanned wallpaper, the suggestion uses the full image rather than a crop for each monitor.
 
 ## Updating
 
-Airo checks the GitHub Releases update feed on startup. A newer signed update can be installed from the in-app banner. Updating between two public versions has not yet been verified for this first release; you can always download the installer manually. An unavailable update feed does not prevent using the app.
+Airo checks the GitHub Releases update feed on startup. A newer signed update can be installed from the in-app banner; Airo restores system colors before starting the installer. Updating between public versions still needs manual verification; you can always download the installer manually. An unavailable update feed does not prevent using the app.
 
 ## Build from source
 

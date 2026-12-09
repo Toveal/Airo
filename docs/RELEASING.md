@@ -7,6 +7,7 @@ Use Windows x64, Rust stable (MSVC), Visual Studio C++ Build Tools, WebView2 and
 ```powershell
 bun install --frozen-lockfile
 bun run build
+bun run test
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
 cargo test --manifest-path src-tauri/Cargo.toml --locked
 cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
@@ -14,6 +15,15 @@ bun run tauri build --ci --config src-tauri/tauri.local.conf.json -- --locked
 ```
 
 The local config disables updater artifact signing so contributors can build an installer without the maintainer's private key. The installer is in `src-tauri/target/release/bundle/nsis/`. Do not distribute this test build as an updater release.
+
+Optional checks on an interactive Windows desktop:
+
+```powershell
+cargo test --manifest-path src-tauri/Cargo.toml reads_the_current_monitors_wallpaper -- --ignored --nocapture
+./scripts/smoke-native.ps1 -Executable ./src-tauri/target/release/airo.exe
+```
+
+The wallpaper check requires readable static wallpapers. The native smoke check briefly starts Airo using your current per-user settings, verifies single-instance handling and requests the same graceful exit as the installer. Exit existing Airo instances first. It restores the initial system colors even if a check fails. Neither check substitutes for the manual scenarios below.
 
 ## Prepare a draft on GitHub
 
@@ -33,6 +43,11 @@ These are checks to perform, not claims of completed validation. Record the Wind
 - [ ] Install as a standard user on a clean Windows x64 machine. Check setup with WebView2 present and missing.
 - [ ] Confirm startup options in setup agree with the in-app autostart setting.
 - [ ] Launch, select colors, close to tray and reopen. Verify English/Russian and both themes.
+- [ ] Pause from the tray and window, cross monitors and try Apply now; colors must stay original. Resume and confirm switching returns.
+- [ ] Launch a second copy and confirm only one tray icon/watcher remains and the first window opens.
+- [ ] Pick a screen pixel on each monitor; verify Escape, right-click and timeout restore the window without changing the color.
+- [ ] Preview a palette, cancel it, then accept it. Check both colors survive a restart.
+- [ ] Request a wallpaper suggestion for each monitor, including solid-color and spanned backgrounds. Confirm an unreadable/live wallpaper gives an actionable error.
 - [ ] Verify selection colors on one display and on two displays, including different scaling values. Test both switching modes.
 - [ ] Exit via the tray and confirm original system colors return.
 - [ ] Force-close a test instance, relaunch it, then exit normally; check recovery. Use a test session rather than an important desktop.

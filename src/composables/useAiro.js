@@ -19,6 +19,7 @@ const preferences = ref({
   language: 'system',
 });
 const autostart = ref(false);
+const paused = ref(false);
 const activeId = ref(null);
 /** The monitor the cursor is on right now; delivered as an event from Rust. */
 const liveMonitorId = ref(null);
@@ -57,6 +58,7 @@ async function loadOverview() {
   monitors.value = overview.monitors;
   profiles.value = overview.profiles;
   preferences.value = overview.preferences;
+  paused.value = overview.paused;
   // Rust resolves `system` — it is the side that knows the Windows language.
   setLocale(overview.resolvedLanguage);
 
@@ -112,6 +114,19 @@ export function useAiro() {
     scheduleSave(monitorId);
   };
 
+  const setPair = (monitorId, colors) => {
+    const profile = profiles.value[monitorId];
+    if (!profile) return;
+    profile.highlight = { ...colors.highlight };
+    profile.hotlight = { ...colors.hotlight };
+    scheduleSave(monitorId);
+  };
+
+  const setPaused = async (value) => {
+    await call('set_paused', { paused: value });
+    paused.value = value;
+  };
+
   const setEnabled = (monitorId, enabled) => {
     const profile = profiles.value[monitorId];
     if (!profile) return;
@@ -158,6 +173,7 @@ export function useAiro() {
     if (initialized) return;
     initialized = true;
 
+    await listen('pause-changed', (event) => { paused.value = event.payload; });
     await loadOverview();
 
     try {
@@ -179,6 +195,8 @@ export function useAiro() {
     profiles,
     preferences,
     autostart,
+    paused,
+    setPaused,
     activeId,
     activeMonitor,
     activeProfile,
@@ -189,6 +207,7 @@ export function useAiro() {
     profileOf,
     setChannel,
     setColor,
+    setPair,
     setEnabled,
     resetMonitor,
     previewMonitor,

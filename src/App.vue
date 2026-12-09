@@ -19,12 +19,17 @@
       </div>
 
       <div class="content">
+        <div v-if="paused" class="pause-notice" role="status">
+          <span>{{ t('pause.notice') }}</span>
+          <button class="btn btn-secondary" @click="setPaused(false).catch(() => {})">{{ t('pause.resume') }}</button>
+        </div>
         <template v-if="activeView === 'monitors'">
           <Transition name="slide-fade" mode="out-in">
             <MonitorSettings v-if="activeMonitor && activeProfile" :key="activeId"
               :monitor="activeMonitor" :profile="activeProfile"
               @update:channel="(slot, ch, v) => setChannel(activeId, slot, ch, v)"
               @update:color="(slot, rgb) => setColor(activeId, slot, rgb)"
+              @update:pair="(colors) => setPair(activeId, colors)"
               @update:enabled="(v) => setEnabled(activeId, v)" />
 
             <div v-else class="empty">
@@ -46,11 +51,12 @@
             @click="resetMonitor(activeId)">
             {{ t('actions.reset') }}
           </button>
-          <button class="btn btn-secondary" @click="restoreColors"
-            :title="t('actions.systemColorsHint')">
-            {{ t('actions.systemColors') }}
+          <button class="btn btn-secondary" @click="setPaused(!paused).catch(() => {})"
+            :title="t('pause.hint')">
+            {{ paused ? t('pause.resume') : t('pause.pause') }}
           </button>
           <button v-if="activeView === 'monitors' && activeMonitor" class="btn btn-primary"
+            :disabled="paused"
             @click="previewMonitor(activeId)" :title="t('actions.applyNowHint')">
             {{ t('actions.applyNow') }}
           </button>
@@ -83,6 +89,8 @@ const {
   profiles,
   preferences,
   autostart,
+  paused,
+  setPaused,
   activeId,
   activeMonitor,
   activeProfile,
@@ -92,10 +100,10 @@ const {
   init,
   setChannel,
   setColor,
+  setPair,
   setEnabled,
   resetMonitor,
   previewMonitor,
-  restoreColors,
   setPreferences,
   setAutostart,
   refreshMonitors,
@@ -122,7 +130,7 @@ const statusText = computed(() => {
 });
 
 onMounted(() => {
-  init();
+  init().catch(console.error);
   // Fire-and-forget: an update check must never hold up the UI, and its own
   // error handling keeps a failed check silent.
   checkForUpdates();
@@ -190,6 +198,19 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.pause-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: var(--bg-card);
+  font-size: 12px;
 }
 
 .empty {
