@@ -51,6 +51,7 @@ jobs:
           $delimiter >> $env:GITHUB_OUTPUT
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: bun run build
+      - run: bun run test
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
       - name: Build and upload draft

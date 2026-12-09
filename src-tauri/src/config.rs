@@ -107,6 +107,9 @@ pub struct AppConfig {
     pub clean_shutdown: bool,
     /// The system colours as they were before we first touched them.
     pub saved_originals: Option<ColorPair>,
+    /// Logon time of the session that wrote [`AppConfig::clean_shutdown`].
+    /// Crash recovery only makes sense within that same session.
+    pub logon_time: Option<i64>,
     /// `true` applies the colour lazily, on the first left click after the
     /// cursor moves to another monitor. `false` applies it as the cursor
     /// crosses the boundary.
@@ -125,6 +128,7 @@ impl Default for AppConfig {
             version: CONFIG_VERSION,
             clean_shutdown: true,
             saved_originals: None,
+            logon_time: None,
             apply_on_click: true,
             start_hidden: false,
             language: Language::default(),
@@ -178,10 +182,8 @@ impl AppConfig {
         let tmp = tmp_path(path);
         let json = serde_json::to_string_pretty(self)?;
         fs::write(&tmp, json)?;
-        // Windows will not rename over an existing file, so the old one has to
-        // go first. The window where no config exists is microseconds long, and
-        // the data is already safe in the .tmp file by then.
-        let _ = fs::remove_file(path);
+        // std::fs::rename replaces existing files on Windows as well. Keep the
+        // previous config intact if replacement fails (for example, a lock).
         fs::rename(&tmp, path)
     }
 
@@ -200,6 +202,41 @@ fn tmp_path(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_replaces_an_existing_configuration() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let mut config = AppConfig::default();
+        config.save(&path).unwrap();
+        config.start_hidden = true;
+        config.save(&path).unwrap();
+        assert!(AppConfig::load(&path).start_hidden);
+        assert!(!tmp_path(&path).exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_replacement_does_not_delete_the_previous_configuration() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let mut config = AppConfig::default();
+        config.save(&path).unwrap();
+        let previous = fs::read(&path).unwrap();
+        // Permit reads but deny replacement while this handle is held.
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
+        config.start_hidden = true;
+        assert!(config.save(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), previous);
+        drop(lock);
+        config.save(&path).unwrap();
+        assert!(AppConfig::load(&path).start_hidden);
+    }
 
     #[test]
     fn default_config_is_current_version() {

@@ -37,6 +37,15 @@ impl Language {
 }
 
 impl Locale {
+    pub const fn tray_pause(self, paused: bool) -> &'static str {
+        match (self, paused) {
+            (Self::En, false) => "Pause — restore system colors",
+            (Self::En, true) => "Resume color switching",
+            (Self::Ru, false) => "Пауза — вернуть системные цвета",
+            (Self::Ru, true) => "Возобновить смену цветов",
+        }
+    }
+
     /// The "show the window" tray entry.
     pub const fn tray_show(self) -> &'static str {
         match self {

@@ -6,26 +6,64 @@
 //! broadcasts such as `WM_DISPLAYCHANGE`.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread::{self, JoinHandle};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::RemoteDesktop::{
-    NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
+    NOTIFY_FOR_THIS_SESSION, WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSFreeMemory,
+    WTSINFOW, WTSQuerySessionInformationW, WTSRegisterSessionNotification, WTSSessionInfo,
+    WTSUnRegisterSessionNotification,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, PostMessageW,
     PostQuitMessage, RegisterClassW, TranslateMessage, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
     WM_WTSSESSION_CHANGE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
-use windows::core::w;
+use windows::core::{PWSTR, w};
+
+/// When the current logon session began (FILETIME ticks): an id for the
+/// session that stays the same across RDP reconnects and differs after a
+/// sign-out, unlike the reusable session number.
+pub fn logon_time() -> Option<i64> {
+    let mut buffer = PWSTR::null();
+    let mut bytes = 0u32;
+    // SAFETY: both out-pointers refer to locals; on success the buffer is
+    // allocated by WTS and freed below.
+    unsafe {
+        WTSQuerySessionInformationW(
+            Some(WTS_CURRENT_SERVER_HANDLE),
+            WTS_CURRENT_SESSION,
+            WTSSessionInfo,
+            &mut buffer,
+            &mut bytes,
+        )
+    }
+    .ok()?;
+    // SAFETY: WTSSessionInfo returns a WTSINFOW; the size is checked before the
+    // read, and the buffer is freed exactly once.
+    let time = unsafe {
+        let time = (bytes as usize >= size_of::<WTSINFOW>())
+            .then(|| (*buffer.0.cast::<WTSINFOW>()).LogonTime);
+        WTSFreeMemory(buffer.0.cast());
+        time
+    };
+    time.filter(|&t| t != 0)
+}
 
 const WTS_CONSOLE_CONNECT: u32 = 0x1;
 const WTS_CONSOLE_DISCONNECT: u32 = 0x2;
 const WTS_REMOTE_CONNECT: u32 = 0x3;
 const WTS_REMOTE_DISCONNECT: u32 = 0x4;
+
+// Used by our installer before it replaces or removes the running executable.
+const WM_AIRO_EXIT: u32 = 0x8051;
+const WM_POWERBROADCAST: u32 = 0x0218;
+const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
+const PBT_APMRESUMESUSPEND: usize = 0x0007;
 const WTS_SESSION_LOGON: u32 = 0x5;
 const WTS_SESSION_LOGOFF: u32 = 0x6;
 const WTS_SESSION_LOCK: u32 = 0x7;
@@ -42,6 +80,8 @@ pub enum SessionEvent {
     RemoteConnect,
     RemoteDisconnect,
     DisplayChanged,
+    Resumed,
+    ShutdownRequested,
 }
 
 thread_local! {
@@ -56,26 +96,31 @@ static WINDOW_CLASS: OnceLock<Option<u16>> = OnceLock::new();
 pub struct SessionWatcher {
     hwnd: &'static AtomicIsize,
     handle: Option<JoinHandle<()>>,
+    stopping: Arc<AtomicBool>,
 }
 
 static HWND_SLOT: AtomicIsize = AtomicIsize::new(0);
 
 impl SessionWatcher {
     pub fn start(sender: Sender<SessionEvent>) -> Self {
+        let stopping = Arc::new(AtomicBool::new(false));
+        let thread_stopping = Arc::clone(&stopping);
         let handle = thread::Builder::new()
             .name("airo-session".into())
-            .spawn(move || run(sender, &HWND_SLOT))
+            .spawn(move || run(sender, &HWND_SLOT, &thread_stopping))
             .expect("could not spawn the session watcher thread");
 
         Self {
             hwnd: &HWND_SLOT,
             handle: Some(handle),
+            stopping,
         }
     }
 }
 
 impl Drop for SessionWatcher {
     fn drop(&mut self) {
+        self.stopping.store(true, Ordering::SeqCst);
         let hwnd = self.hwnd.swap(0, Ordering::SeqCst);
         if hwnd != 0 {
             // SAFETY: the handle was published by the window thread after a
@@ -93,7 +138,7 @@ impl Drop for SessionWatcher {
     }
 }
 
-fn run(sender: Sender<SessionEvent>, slot: &AtomicIsize) {
+fn run(sender: Sender<SessionEvent>, slot: &AtomicIsize, stopping: &AtomicBool) {
     SENDER.with(|s| *s.borrow_mut() = Some(sender));
 
     if WINDOW_CLASS.get_or_init(register_class).is_none() {
@@ -126,6 +171,10 @@ fn run(sender: Sender<SessionEvent>, slot: &AtomicIsize) {
     };
 
     slot.store(hwnd.0 as isize, Ordering::SeqCst);
+    if stopping.load(Ordering::SeqCst) {
+        // SAFETY: hwnd belongs to this thread and the message ends its loop.
+        let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    }
 
     // SAFETY: the window was just created by this thread and lives until the
     // end of this function.
@@ -174,6 +223,14 @@ fn register_class() -> Option<u16> {
 
 extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
+        WM_AIRO_EXIT => {
+            emit(SessionEvent::ShutdownRequested);
+            LRESULT(0)
+        }
+        WM_POWERBROADCAST if matches!(wparam.0, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) => {
+            emit(SessionEvent::Resumed);
+            LRESULT(1)
+        }
         WM_WTSSESSION_CHANGE => {
             let event = match wparam.0 as u32 {
                 WTS_SESSION_LOCK => Some(SessionEvent::Locked),

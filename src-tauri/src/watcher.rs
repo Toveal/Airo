@@ -16,8 +16,10 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VIRTUAL_KEY, VK_LBUTTON, VK_RBUTTON,
+};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetSystemMetrics, SM_SWAPBUTTON};
 
 use crate::session::{SessionEvent, SessionWatcher};
 use crate::state::AppState;
@@ -26,9 +28,10 @@ use crate::state::AppState;
 /// left click are both caught before the system repaints the selection.
 const TICK: Duration = Duration::from_millis(16);
 
-/// Check for the secure desktop (UAC, lock screen) every this many ticks. The
-/// check is the most expensive one here and the event is rare.
-const SECURE_DESKTOP_EVERY: u32 = 12;
+/// Compare the system colours with ours every this many ticks (~200 ms). This
+/// catches winlogon resetting them (UAC, lock screen) and theme or high
+/// contrast changes; `SetSysColors` only runs when they actually differ.
+const SYNC_COLORS_EVERY: u32 = 12;
 
 pub const EVENT_MONITOR_CHANGED: &str = "monitor-changed";
 pub const EVENT_MONITORS_CHANGED: &str = "monitors-changed";
@@ -92,8 +95,8 @@ struct LoopState {
     /// The monitor whose colours are waiting for the first click.
     pending: Option<String>,
     lmb_down: bool,
-    secure_desktop: bool,
     tick: u32,
+    revision: u64,
 }
 
 fn poll_loop(
@@ -109,7 +112,24 @@ fn poll_loop(
         thread::sleep(TICK);
 
         while let Ok(event) = session.try_recv() {
+            if matches!(event, SessionEvent::ShutdownRequested) {
+                // This thread owns the hidden session window. Restore before
+                // returning, because its disappearance tells setup it can
+                // safely replace or remove the executable.
+                state.shutdown();
+                // Shutdown joins this watcher, so schedule it on the UI thread.
+                let exit_app = app.clone();
+                let _ = app.run_on_main_thread(move || crate::request_exit(&exit_app));
+                return;
+            }
             handle_session_event(app, state, &mut loop_state, event);
+        }
+
+        let revision = state.revision();
+        if revision != loop_state.revision {
+            loop_state.revision = revision;
+            loop_state.last_monitor = None;
+            loop_state.pending = None;
         }
 
         if let Some(handle) = cursor_monitor() {
@@ -119,8 +139,9 @@ fn poll_loop(
         handle_mouse_button(state, &mut loop_state);
 
         loop_state.tick = loop_state.tick.wrapping_add(1);
-        if loop_state.tick % SECURE_DESKTOP_EVERY == 0 {
-            handle_secure_desktop(state, &mut loop_state);
+        if loop_state.tick % SYNC_COLORS_EVERY == 0 && state.sync_colors() {
+            // New originals: put this monitor's colours over them again.
+            loop_state.last_monitor = None;
         }
     }
 
@@ -174,7 +195,7 @@ fn handle_cursor(
 fn handle_mouse_button(state: &Arc<AppState>, loop_state: &mut LoopState) {
     // SAFETY: GetAsyncKeyState reads global keyboard/mouse state and has no
     // side effects; the high bit means "the button is down right now".
-    let down = unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) } as u16 & 0x8000 != 0;
+    let down = unsafe { GetAsyncKeyState(i32::from(mouse_buttons().0.0)) } as u16 & 0x8000 != 0;
 
     let pressed = down && !loop_state.lmb_down;
     loop_state.lmb_down = down;
@@ -185,24 +206,6 @@ fn handle_mouse_button(state: &Arc<AppState>, loop_state: &mut LoopState) {
 
     if let Some(id) = loop_state.pending.take() {
         apply_for_monitor(state, &id);
-    }
-}
-
-fn handle_secure_desktop(state: &Arc<AppState>, loop_state: &mut LoopState) {
-    // On the secure desktop (UAC, Ctrl+Alt+Del) our session has no foreground
-    // window.
-    // SAFETY: GetForegroundWindow has no side effects.
-    let has_window = !unsafe { GetForegroundWindow() }.is_invalid();
-
-    if !has_window && !loop_state.secure_desktop {
-        loop_state.secure_desktop = true;
-        tracing::debug!("entered the secure desktop");
-    } else if has_window && loop_state.secure_desktop {
-        loop_state.secure_desktop = false;
-        tracing::debug!("left the secure desktop");
-        // winlogon may have reset the system colours to its own, so set ours
-        // again.
-        state.colors.reapply();
     }
 }
 
@@ -223,11 +226,16 @@ fn handle_session_event(
             loop_state.pending = None;
             emit(app, EVENT_MONITORS_CHANGED, ());
         }
-        SessionEvent::Unlocked | SessionEvent::RemoteConnect | SessionEvent::ConsoleConnect => {
+        SessionEvent::Unlocked
+        | SessionEvent::RemoteConnect
+        | SessionEvent::ConsoleConnect
+        | SessionEvent::Resumed => {
             // winlogon may have reset the colours; put ours back and re-detect
             // the monitor under the cursor.
-            state.colors.reapply();
+            state.refresh_monitors();
+            state.sync_colors();
             loop_state.last_monitor = None;
+            emit(app, EVENT_MONITORS_CHANGED, ());
         }
         // Locking and signing out are not our business: the lock screen lives
         // on the secure desktop and does not use the session's system colours.
@@ -235,7 +243,8 @@ fn handle_session_event(
         | SessionEvent::Logoff
         | SessionEvent::RemoteDisconnect
         | SessionEvent::Logon
-        | SessionEvent::ConsoleDisconnect => {}
+        | SessionEvent::ConsoleDisconnect
+        | SessionEvent::ShutdownRequested => {}
     }
 }
 
@@ -254,19 +263,20 @@ fn cursor_monitor() -> Option<HMONITOR> {
     Some(unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) })
 }
 
+/// The (primary, secondary) mouse buttons as virtual keys. `GetAsyncKeyState`
+/// reads physical buttons, so the left-handed setting swaps them.
+pub(crate) fn mouse_buttons() -> (VIRTUAL_KEY, VIRTUAL_KEY) {
+    // SAFETY: GetSystemMetrics only reads a system setting.
+    if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
+        (VK_RBUTTON, VK_LBUTTON)
+    } else {
+        (VK_LBUTTON, VK_RBUTTON)
+    }
+}
+
 /// Applies the monitor's profile; a disabled monitor gets the originals back.
 fn apply_for_monitor(state: &Arc<AppState>, monitor_id: &str) {
-    let colors = {
-        let config = state.config();
-        config
-            .active_profile(monitor_id)
-            .map(crate::config::MonitorProfile::colors)
-    };
-
-    match colors {
-        Some(colors) => state.colors.apply(colors),
-        None => state.colors.restore(),
-    };
+    state.apply_profile(monitor_id);
 }
 
 fn emit<P: Serialize + Clone>(app: &AppHandle, event: &str, payload: P) {

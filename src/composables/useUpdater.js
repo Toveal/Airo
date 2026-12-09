@@ -1,6 +1,7 @@
 import { ref } from 'vue';
 import { check } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
+import { invoke } from '@tauri-apps/api/core';
 
 /**
  * Update checking against the GitHub release feed.
@@ -44,13 +45,14 @@ async function checkForUpdates() {
 }
 
 async function downloadAndInstall() {
-  if (!pending) return;
+  if (!pending || ['downloading', 'installing'].includes(state.value)) return;
 
   state.value = 'downloading';
   progress.value = { downloaded: 0, total: 0 };
 
+  let prepared = false;
   try {
-    await pending.downloadAndInstall((event) => {
+    await pending.download((event) => {
       switch (event.event) {
         case 'Started':
           progress.value = { downloaded: 0, total: event.data.contentLength ?? 0 };
@@ -62,15 +64,20 @@ async function downloadAndInstall() {
           };
           break;
         case 'Finished':
-          state.value = 'installing';
           break;
       }
     });
+
+    await invoke('prepare_update');
+    prepared = true;
+    state.value = 'installing';
+    await pending.install();
 
     // On Windows the passive installer usually terminates the app itself, so
     // this may never be reached — that is fine. Guarded in case it is.
     await relaunch();
   } catch (error) {
+    if (prepared) await invoke('cancel_update').catch(console.error);
     console.error('[airo] update install failed:', error);
     state.value = 'error';
   }
